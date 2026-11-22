@@ -1,0 +1,30 @@
+# Documentație locală de dezvoltare
+/AGENTS.md
+/PROGRESS.md
+
+# IntelliJ IDEA
+/.idea/
+*.iml
+/out/
+
+# Artefacte de compilare Java
+*.class
+/build/
+/target/
+
+# Fișiere generate la rulare din rădăcină sau din src
+/orders_out.txt
+/order_products_out.txt
+/stats_out.txt
+/raport_out.txt
+/build.txt
+/src/orders_out.txt
+/src/order_products_out.txt
+/src/stats_out.txt
+/src/raport_out.txt
+/src/build.txt
+/Tema-1-Black-Friday.zip
+
+# Metadate ale sistemului de operare
+.DS_Store
+Thumbs.db
