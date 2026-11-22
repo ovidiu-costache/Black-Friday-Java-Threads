@@ -180,14 +180,14 @@ public final class LoadingRampTest {
 
     private static void verifyProgramLifecycle(Path validInput, Path invalidInput) throws Exception {
         var threads = ManagementFactory.getThreadMXBean();
-        Tema1.loadOrderWorkers(validInput, 1);
+        Tema1.loadOrderWorkers(validInput, 1, new ShipmentStatistics());
         for (int limit : THREAD_LIMITS) {
             long before = threads.getTotalStartedThreadCount();
-            int workers = Tema1.loadOrderWorkers(validInput, limit).size();
+            int workers = Tema1.loadOrderWorkers(validInput, limit, new ShipmentStatistics()).size();
             check(workers <= limit && threads.getTotalStartedThreadCount() - before == 3L * workers,
                     "Expected one permanent group per level within the thread limit");
             try {
-                Tema1.loadOrderWorkers(invalidInput, limit);
+                Tema1.loadOrderWorkers(invalidInput, limit, new ShipmentStatistics());
                 throw new AssertionError("Expected the order validation to fail");
             } catch (IOException expected) {
                 check(expected.getMessage().contains(" declares "), "Unexpected input error");

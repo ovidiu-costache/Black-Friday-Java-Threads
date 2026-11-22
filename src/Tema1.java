@@ -13,10 +13,18 @@ public class Tema1 {
             throw new IllegalArgumentException("Usage: java Tema1 <input_folder> <P>");
         }
 
-        loadOrderWorkers(Path.of(args[0]), Integer.parseInt(args[1]));
+        run(Path.of(args[0]), Integer.parseInt(args[1]));
     }
 
-    static List<OrderWorker> loadOrderWorkers(Path inputFolder, int maxThreads)
+    private static void run(Path inputFolder, int maxThreads)
+            throws IOException, InterruptedException {
+        ShipmentStatistics statistics = new ShipmentStatistics();
+        int workerCount = loadOrderWorkers(inputFolder, maxThreads, statistics).size();
+        statistics.writeOutputs(workerCount);
+    }
+
+    static List<OrderWorker> loadOrderWorkers(Path inputFolder, int maxThreads,
+                                             ShipmentStatistics statistics)
             throws IOException, InterruptedException {
         if (maxThreads < 1) {
             throw new IllegalArgumentException("P must be positive");
@@ -29,13 +37,14 @@ public class Tema1 {
         try (ShipmentWriter orderOutput = new ShipmentWriter(Path.of("orders_out.txt"));
              ShipmentWriter productOutput = new ShipmentWriter(Path.of("order_products_out.txt"))) {
             return shipOrders(ordersFile, productsFile, fileSize, workerCount, orderOutput,
-                    productOutput);
+                    productOutput, statistics);
         }
     }
 
     private static List<OrderWorker> shipOrders(Path ordersFile, Path productsFile, long fileSize,
                                                int workerCount, ShipmentWriter orderOutput,
-                                               ShipmentWriter productOutput)
+                                               ShipmentWriter productOutput,
+                                               ShipmentStatistics statistics)
             throws IOException, InterruptedException {
         List<OrderWorker> workers = new ArrayList<>(workerCount);
         List<Thread> orderThreads = new ArrayList<>(workerCount);
@@ -53,11 +62,12 @@ public class Tema1 {
             long endOffset = fileSize * (i + 1) / workerCount;
             OrderWorker worker = new OrderWorker(ordersFile, productsFile, startOffset, endOffset,
                     fileSize, partitionBarrier, waveBarrier, warehouseTasks, orderOutput,
-                    workerFailure::report);
+                    statistics, workerFailure::report);
             workers.add(worker);
             orderThreads.add(new Thread(worker, "order-worker-" + i));
             warehouseThreads.add(new Thread(new WarehouseWorker(warehouseTasks,
-                    productOutput, ramp, workerFailure::report), "warehouse-worker-" + i));
+                    productOutput, ramp, statistics, workerFailure::report),
+                    "warehouse-worker-" + i));
             courierThreads.add(new Thread(new CourierWorker(ramp, workerFailure::report),
                     "courier-worker-" + i));
         }
@@ -74,7 +84,7 @@ public class Tema1 {
                 // Wait until the agents have written every order in this wave
                 waveBarrier.await();
                 ramp.closeProduction();
-                ramp.awaitWaveCompletion();
+                statistics.recordCompletedTrips(tiers[wave], ramp.awaitWaveCompletion());
                 if (wave + 1 < tiers.length) {
                     ramp.openWave(tiers[wave + 1]);
                 }

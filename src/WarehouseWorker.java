@@ -6,13 +6,16 @@ class WarehouseWorker implements Runnable {
     private final LinkedBlockingQueue<ProductTask> tasks;
     private final ShipmentWriter productOutput;
     private final LoadingRamp ramp;
+    private final ShipmentStatistics statistics;
     private final Consumer<Throwable> reportFailure;
 
     WarehouseWorker(LinkedBlockingQueue<ProductTask> tasks, ShipmentWriter productOutput,
-                    LoadingRamp ramp, Consumer<Throwable> reportFailure) {
+                    LoadingRamp ramp, ShipmentStatistics statistics,
+                    Consumer<Throwable> reportFailure) {
         this.tasks = tasks;
         this.productOutput = productOutput;
         this.ramp = ramp;
+        this.statistics = statistics;
         this.reportFailure = reportFailure;
     }
 
@@ -28,6 +31,7 @@ class WarehouseWorker implements Runnable {
                 String shippingLabel = task.order().id() + "," + task.productId();
                 productOutput.writeShipped(shippingLabel);
                 ramp.put(task);
+                statistics.recordProduct(task.order().tier(), task.productId());
                 task.completion().release();
             }
         } catch (InterruptedException exception) {

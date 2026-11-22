@@ -27,6 +27,7 @@ class OrderWorker implements Runnable {
     private final CyclicBarrier waveBarrier;
     private final LinkedBlockingQueue<ProductTask> warehouseTasks;
     private final ShipmentWriter orderOutput;
+    private final ShipmentStatistics statistics;
     private final Consumer<Throwable> reportFailure;
 
     final List<Long> lineStartsFound = new ArrayList<>();
@@ -38,7 +39,7 @@ class OrderWorker implements Runnable {
     OrderWorker(Path ordersFile, Path productsFile, long startOffset, long endOffset, long fileSize,
                 CyclicBarrier partitionBarrier, CyclicBarrier waveBarrier,
                 LinkedBlockingQueue<ProductTask> warehouseTasks, ShipmentWriter orderOutput,
-                Consumer<Throwable> reportFailure) {
+                ShipmentStatistics statistics, Consumer<Throwable> reportFailure) {
         this.ordersFile = ordersFile;
         this.productsFile = productsFile;
         this.startOffset = startOffset;
@@ -48,6 +49,7 @@ class OrderWorker implements Runnable {
         this.waveBarrier = waveBarrier;
         this.warehouseTasks = warehouseTasks;
         this.orderOutput = orderOutput;
+        this.statistics = statistics;
         this.reportFailure = reportFailure;
     }
 
@@ -88,6 +90,7 @@ class OrderWorker implements Runnable {
             }
             completion.acquire(order.productCount());
             orderOutput.writeShipped(order.id() + "," + order.productCount());
+            statistics.recordOrder(tier);
         }
     }
 
