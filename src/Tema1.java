@@ -11,16 +11,18 @@ public class Tema1 {
             throw new IllegalArgumentException("Usage: java Tema1 <input_folder> <P>");
         }
 
-        readOrders(Path.of(args[0], "orders.txt"), Integer.parseInt(args[1]));
+        loadOrderWorkers(Path.of(args[0]), Integer.parseInt(args[1]));
     }
 
-    static List<List<Order>> readOrders(Path file, int maxThreads)
+    static List<OrderWorker> loadOrderWorkers(Path inputFolder, int maxThreads)
             throws IOException, InterruptedException {
         if (maxThreads < 1) {
             throw new IllegalArgumentException("P must be positive");
         }
 
-        long fileSize = Files.size(file);
+        Path ordersFile = inputFolder.resolve("orders.txt");
+        Path productsFile = inputFolder.resolve("order_products.txt");
+        long fileSize = Files.size(ordersFile);
         int workerCount = Math.min(maxThreads, Runtime.getRuntime().availableProcessors());
         List<OrderWorker> workers = new ArrayList<>(workerCount);
         List<Thread> threads = new ArrayList<>(workerCount);
@@ -30,7 +32,8 @@ public class Tema1 {
         for (int i = 0; i < workerCount; i++) {
             long startOffset = fileSize * i / workerCount;
             long endOffset = fileSize * (i + 1) / workerCount;
-            OrderWorker worker = new OrderWorker(file, startOffset, endOffset, fileSize, partitionBarrier);
+            OrderWorker worker = new OrderWorker(ordersFile, productsFile, startOffset, endOffset,
+                    fileSize, partitionBarrier);
             workers.add(worker);
             threads.add(new Thread(worker, "order-worker-" + i));
         }
@@ -51,14 +54,12 @@ public class Tema1 {
             throw exception;
         }
 
-        List<List<Order>> ordersByWorker = new ArrayList<>(workerCount);
         for (OrderWorker worker : workers) {
             if (worker.failure != null) {
                 throw worker.failure;
             }
-            ordersByWorker.add(worker.orders);
         }
-        return ordersByWorker;
+        return workers;
     }
 
     private static void assignOrderRanges(List<OrderWorker> workers, long fileSize) {

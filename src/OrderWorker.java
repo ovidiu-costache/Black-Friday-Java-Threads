@@ -5,14 +5,18 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
 
 class OrderWorker implements Runnable {
-    private final Path file;
+    private final Path ordersFile;
+    private final Path productsFile;
     private final long startOffset;
     private final long endOffset;
     private final long fileSize;
@@ -20,12 +24,15 @@ class OrderWorker implements Runnable {
 
     final List<Long> lineStartsFound = new ArrayList<>();
     final List<Order> orders = new ArrayList<>();
+    final Map<String, List<String>> productsByOrder = new HashMap<>();
     long readOffset;
     int orderCount;
     IOException failure;
 
-    OrderWorker(Path file, long startOffset, long endOffset, long fileSize, CyclicBarrier partitionBarrier) {
-        this.file = file;
+    OrderWorker(Path ordersFile, Path productsFile, long startOffset, long endOffset, long fileSize,
+                CyclicBarrier partitionBarrier) {
+        this.ordersFile = ordersFile;
+        this.productsFile = productsFile;
         this.startOffset = startOffset;
         this.endOffset = endOffset;
         this.fileSize = fileSize;
@@ -45,12 +52,13 @@ class OrderWorker implements Runnable {
             partitionBarrier.await();
             if (orderCount > 0) {
                 readAssignedOrders();
+                indexAssignedProducts();
             }
         } catch (IOException exception) {
             failure = exception;
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            failure = new IOException("Order reading was interrupted", exception);
+            failure = new IOException("Order worker was interrupted", exception);
         } catch (BrokenBarrierException exception) {
             failure = new IOException("Order partitioning was interrupted", exception);
         }
@@ -61,7 +69,7 @@ class OrderWorker implements Runnable {
             return;
         }
 
-        try (FileInputStream input = new FileInputStream(file.toFile());
+        try (FileInputStream input = new FileInputStream(ordersFile.toFile());
              BufferedInputStream buffer = new BufferedInputStream(input)) {
             input.getChannel().position(startOffset);
             for (long offset = startOffset; offset < endOffset; offset++) {
@@ -77,7 +85,7 @@ class OrderWorker implements Runnable {
     }
 
     private void readAssignedOrders() throws IOException {
-        try (FileInputStream input = new FileInputStream(file.toFile());
+        try (FileInputStream input = new FileInputStream(ordersFile.toFile());
              BufferedReader reader = new BufferedReader(
                      new InputStreamReader(input, StandardCharsets.UTF_8))) {
             input.getChannel().position(readOffset);
@@ -87,6 +95,36 @@ class OrderWorker implements Runnable {
                     throw new EOFException("Order file ended before the assigned range was read");
                 }
                 orders.add(parseOrder(line));
+            }
+        }
+    }
+
+    private void indexAssignedProducts() throws IOException, InterruptedException {
+        for (Order order : orders) {
+            if (order.productCount() > 0) {
+                productsByOrder.put(order.id(), new ArrayList<>());
+            }
+        }
+        if (productsByOrder.isEmpty()) {
+            return;
+        }
+
+        try (BufferedReader reader = Files.newBufferedReader(productsFile, StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedException();
+                }
+
+                int separator = line.indexOf(',');
+                if (separator < 0) {
+                    throw new IOException("Invalid product line: " + line);
+                }
+
+                List<String> products = productsByOrder.get(line.substring(0, separator));
+                if (products != null) {
+                    products.add(line.substring(separator + 1));
+                }
             }
         }
     }
