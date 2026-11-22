@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.LinkedBlockingQueue;
 
 public class Tema1 {
     public static void main(String[] args) throws IOException, InterruptedException {
@@ -25,7 +26,9 @@ public class Tema1 {
         long fileSize = Files.size(ordersFile);
         int workerCount = Math.min(maxThreads, Runtime.getRuntime().availableProcessors());
         List<OrderWorker> workers = new ArrayList<>(workerCount);
-        List<Thread> threads = new ArrayList<>(workerCount);
+        List<Thread> orderThreads = new ArrayList<>(workerCount);
+        LinkedBlockingQueue<ProductTask> warehouseTasks = new LinkedBlockingQueue<>();
+        List<Thread> warehouseThreads = new ArrayList<>(workerCount);
         CyclicBarrier partitionBarrier = new CyclicBarrier(workerCount,
                 () -> assignOrderRanges(workers, fileSize));
 
@@ -35,31 +38,60 @@ public class Tema1 {
             OrderWorker worker = new OrderWorker(ordersFile, productsFile, startOffset, endOffset,
                     fileSize, partitionBarrier);
             workers.add(worker);
-            threads.add(new Thread(worker, "order-worker-" + i));
+            orderThreads.add(new Thread(worker, "order-worker-" + i));
+            warehouseThreads.add(new Thread(new WarehouseWorker(warehouseTasks),
+                    "warehouse-worker-" + i));
         }
 
-        for (Thread thread : threads) {
-            thread.start();
-        }
-
+        boolean finished = false;
         try {
-            for (Thread thread : threads) {
+            warehouseThreads.forEach(Thread::start);
+            orderThreads.forEach(Thread::start);
+
+            for (Thread thread : orderThreads) {
                 thread.join();
             }
-        } catch (InterruptedException exception) {
-            for (Thread thread : threads) {
-                thread.interrupt();
+            for (OrderWorker worker : workers) {
+                if (worker.failure != null) {
+                    throw worker.failure;
+                }
             }
+
+            for (int i = 0; i < warehouseThreads.size(); i++) {
+                warehouseTasks.add(ProductTask.STOP);
+            }
+            for (Thread thread : warehouseThreads) {
+                thread.join();
+            }
+            finished = true;
+            return workers;
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw exception;
-        }
-
-        for (OrderWorker worker : workers) {
-            if (worker.failure != null) {
-                throw worker.failure;
+        } finally {
+            if (!finished) {
+                orderThreads.forEach(Thread::interrupt);
+                warehouseThreads.forEach(Thread::interrupt);
+                joinCancelledWorkers(orderThreads);
+                joinCancelledWorkers(warehouseThreads);
             }
         }
-        return workers;
+    }
+
+    private static void joinCancelledWorkers(List<Thread> threads) {
+        boolean interrupted = Thread.interrupted();
+        for (Thread thread : threads) {
+            while (thread.isAlive()) {
+                try {
+                    thread.join();
+                } catch (InterruptedException exception) {
+                    interrupted = true;
+                }
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void assignOrderRanges(List<OrderWorker> workers, long fileSize) {

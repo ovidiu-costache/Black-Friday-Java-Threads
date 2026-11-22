@@ -53,6 +53,7 @@ class OrderWorker implements Runnable {
             if (orderCount > 0) {
                 readAssignedOrders();
                 indexAssignedProducts();
+                validateProductCounts();
             }
         } catch (IOException exception) {
             failure = exception;
@@ -124,6 +125,18 @@ class OrderWorker implements Runnable {
                 List<String> products = productsByOrder.get(line.substring(0, separator));
                 if (products != null) {
                     products.add(line.substring(separator + 1));
+                }
+            }
+        }
+    }
+
+    private void validateProductCounts() throws IOException {
+        for (Order order : orders) {
+            if (order.productCount() > 0) {
+                int actualCount = productsByOrder.get(order.id()).size();
+                if (actualCount != order.productCount()) {
+                    throw new IOException("Order " + order.id() + " declares "
+                            + order.productCount() + " products but has " + actualCount);
                 }
             }
         }
