@@ -29,6 +29,8 @@ public class Tema1 {
         List<Thread> orderThreads = new ArrayList<>(workerCount);
         LinkedBlockingQueue<ProductTask> warehouseTasks = new LinkedBlockingQueue<>();
         List<Thread> warehouseThreads = new ArrayList<>(workerCount);
+        LoadingRamp ramp = new LoadingRamp();
+        List<Thread> courierThreads = new ArrayList<>(workerCount);
         CyclicBarrier partitionBarrier = new CyclicBarrier(workerCount,
                 () -> assignOrderRanges(workers, fileSize));
 
@@ -41,10 +43,12 @@ public class Tema1 {
             orderThreads.add(new Thread(worker, "order-worker-" + i));
             warehouseThreads.add(new Thread(new WarehouseWorker(warehouseTasks),
                     "warehouse-worker-" + i));
+            courierThreads.add(new Thread(new CourierWorker(ramp), "courier-worker-" + i));
         }
 
         boolean finished = false;
         try {
+            courierThreads.forEach(Thread::start);
             warehouseThreads.forEach(Thread::start);
             orderThreads.forEach(Thread::start);
 
@@ -60,7 +64,11 @@ public class Tema1 {
             for (int i = 0; i < warehouseThreads.size(); i++) {
                 warehouseTasks.add(ProductTask.STOP);
             }
+            ramp.shutdown();
             for (Thread thread : warehouseThreads) {
+                thread.join();
+            }
+            for (Thread thread : courierThreads) {
                 thread.join();
             }
             finished = true;
@@ -72,8 +80,10 @@ public class Tema1 {
             if (!finished) {
                 orderThreads.forEach(Thread::interrupt);
                 warehouseThreads.forEach(Thread::interrupt);
+                courierThreads.forEach(Thread::interrupt);
                 joinCancelledWorkers(orderThreads);
                 joinCancelledWorkers(warehouseThreads);
+                joinCancelledWorkers(courierThreads);
             }
         }
     }
