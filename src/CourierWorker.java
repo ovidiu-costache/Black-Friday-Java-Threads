@@ -1,8 +1,12 @@
+import java.util.function.Consumer;
+
 final class CourierWorker implements Runnable {
     private final LoadingRamp ramp;
+    private final Consumer<Throwable> reportFailure;
 
-    CourierWorker(LoadingRamp ramp) {
+    CourierWorker(LoadingRamp ramp, Consumer<Throwable> reportFailure) {
         this.ramp = ramp;
+        this.reportFailure = reportFailure;
     }
 
     @Override
@@ -13,9 +17,11 @@ final class CourierWorker implements Runnable {
                 ramp.finishTrip(trip);
             }
         } catch (InterruptedException exception) {
-            // Cancel the ramp so producers and the coordinator can also exit
-            ramp.abort(exception);
             Thread.currentThread().interrupt();
+            reportFailure.accept(exception);
+            ramp.abort(exception);
+        } catch (RuntimeException | Error failure) {
+            reportFailure.accept(failure);
         }
     }
 }

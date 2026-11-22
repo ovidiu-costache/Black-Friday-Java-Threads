@@ -13,6 +13,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
+import java.util.function.Consumer;
 
 class OrderWorker implements Runnable {
     private final Path ordersFile;
@@ -21,51 +24,74 @@ class OrderWorker implements Runnable {
     private final long endOffset;
     private final long fileSize;
     private final CyclicBarrier partitionBarrier;
+    private final CyclicBarrier waveBarrier;
+    private final LinkedBlockingQueue<ProductTask> warehouseTasks;
+    private final ShipmentWriter orderOutput;
+    private final Consumer<Throwable> reportFailure;
 
     final List<Long> lineStartsFound = new ArrayList<>();
     final List<Order> orders = new ArrayList<>();
     final Map<String, List<String>> productsByOrder = new HashMap<>();
     long readOffset;
     int orderCount;
-    IOException failure;
 
     OrderWorker(Path ordersFile, Path productsFile, long startOffset, long endOffset, long fileSize,
-                CyclicBarrier partitionBarrier) {
+                CyclicBarrier partitionBarrier, CyclicBarrier waveBarrier,
+                LinkedBlockingQueue<ProductTask> warehouseTasks, ShipmentWriter orderOutput,
+                Consumer<Throwable> reportFailure) {
         this.ordersFile = ordersFile;
         this.productsFile = productsFile;
         this.startOffset = startOffset;
         this.endOffset = endOffset;
         this.fileSize = fileSize;
         this.partitionBarrier = partitionBarrier;
+        this.waveBarrier = waveBarrier;
+        this.warehouseTasks = warehouseTasks;
+        this.orderOutput = orderOutput;
+        this.reportFailure = reportFailure;
     }
 
     @Override
     public void run() {
         try {
             findLineStarts();
-        } catch (IOException exception) {
-            failure = exception;
-        }
-
-        // Reach the barrier even if the scan fails
-        try {
             partitionBarrier.await();
             if (orderCount > 0) {
                 readAssignedOrders();
                 indexAssignedProducts();
                 validateProductCounts();
             }
-        } catch (IOException exception) {
-            failure = exception;
+            for (Order.Tier tier : Order.Tier.values()) {
+                shipOrders(tier);
+                waveBarrier.await();
+                waveBarrier.await();
+            }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            failure = new IOException("Order worker was interrupted", exception);
+            reportFailure.accept(exception);
         } catch (BrokenBarrierException exception) {
-            failure = new IOException("Order partitioning was interrupted", exception);
+            // The participant that broke the barrier reports the cause
+        } catch (IOException | RuntimeException | Error failure) {
+            reportFailure.accept(failure);
         }
     }
 
-    private void findLineStarts() throws IOException {
+    private void shipOrders(Order.Tier tier) throws IOException, InterruptedException {
+        for (Order order : orders) {
+            if (order.tier() != tier || order.productCount() == 0) {
+                continue;
+            }
+
+            Semaphore completion = new Semaphore(0);
+            for (String productId : productsByOrder.get(order.id())) {
+                warehouseTasks.put(new ProductTask(order, productId, completion));
+            }
+            completion.acquire(order.productCount());
+            orderOutput.writeShipped(order.id() + "," + order.productCount());
+        }
+    }
+
+    private void findLineStarts() throws IOException, InterruptedException {
         if (startOffset == endOffset) {
             return;
         }
@@ -74,6 +100,9 @@ class OrderWorker implements Runnable {
              BufferedInputStream buffer = new BufferedInputStream(input)) {
             input.getChannel().position(startOffset);
             for (long offset = startOffset; offset < endOffset; offset++) {
+                if (Thread.interrupted()) {
+                    throw new InterruptedException();
+                }
                 int value = buffer.read();
                 if (value == -1) {
                     throw new EOFException("Order file ended during the scan");
@@ -85,12 +114,15 @@ class OrderWorker implements Runnable {
         }
     }
 
-    private void readAssignedOrders() throws IOException {
+    private void readAssignedOrders() throws IOException, InterruptedException {
         try (FileInputStream input = new FileInputStream(ordersFile.toFile());
              BufferedReader reader = new BufferedReader(
                      new InputStreamReader(input, StandardCharsets.UTF_8))) {
             input.getChannel().position(readOffset);
             for (int i = 0; i < orderCount; i++) {
+                if (Thread.interrupted()) {
+                    throw new InterruptedException();
+                }
                 String line = reader.readLine();
                 if (line == null) {
                     throw new EOFException("Order file ended before the assigned range was read");
@@ -149,8 +181,11 @@ class OrderWorker implements Runnable {
         }
 
         try {
-            return new Order(fields[0], Integer.parseInt(fields[1]),
-                    Order.Tier.valueOf(fields[2]));
+            int productCount = Integer.parseInt(fields[1]);
+            if (productCount < 0) {
+                throw new IllegalArgumentException("Product count must be nonnegative");
+            }
+            return new Order(fields[0], productCount, Order.Tier.valueOf(fields[2]));
         } catch (IllegalArgumentException exception) {
             throw new IOException("Invalid order line: " + line, exception);
         }

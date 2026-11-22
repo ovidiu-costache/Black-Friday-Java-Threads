@@ -34,7 +34,9 @@ public final class LoadingRampTest {
             LoadingRamp ramp = new LoadingRamp();
             List<Thread> couriers = new ArrayList<>();
             for (int i = 0; i < limit; i++) {
-                couriers.add(start(new CourierWorker(ramp)::run));
+                couriers.add(start(new CourierWorker(ramp, failure -> {
+                    throw new AssertionError("Courier failed", failure);
+                })::run));
             }
             for (int i = 0; i < tiers.length; i++) {
                 int count = PRODUCT_COUNTS[offset + i];
@@ -151,7 +153,7 @@ public final class LoadingRampTest {
                 () -> ramp.put(product(Order.Tier.EXPRESS))));
         Thread courier = start(() -> {
             Thread.currentThread().interrupt();
-            new CourierWorker(ramp).run();
+            new CourierWorker(ramp, LoadingRampTest::checkCourierInterrupted).run();
             check(Thread.currentThread().isInterrupted(), "Courier lost its interrupt status");
         });
         join(courier);
@@ -164,11 +166,16 @@ public final class LoadingRampTest {
         LoadingRamp.Trip held = drainingRamp.takeTrip();
         Thread coordinator = startWaiting(drainingRamp, () ->
                 expectIllegalState(drainingRamp::awaitWaveCompletion));
-        Thread waitingCourier = startWaiting(drainingRamp, () -> new CourierWorker(drainingRamp).run());
+        Thread waitingCourier = startWaiting(drainingRamp, () ->
+                new CourierWorker(drainingRamp, LoadingRampTest::checkCourierInterrupted).run());
         waitingCourier.interrupt();
         join(waitingCourier);
         join(coordinator);
         drainingRamp.finishTrip(held);
+    }
+
+    private static void checkCourierInterrupted(Throwable failure) {
+        check(failure instanceof InterruptedException, "Expected a courier interruption");
     }
 
     private static void verifyProgramLifecycle(Path validInput, Path invalidInput) throws Exception {

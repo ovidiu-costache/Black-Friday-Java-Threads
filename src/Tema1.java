@@ -3,6 +3,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.LinkedBlockingQueue;
 
@@ -25,59 +26,104 @@ public class Tema1 {
         Path productsFile = inputFolder.resolve("order_products.txt");
         long fileSize = Files.size(ordersFile);
         int workerCount = Math.min(maxThreads, Runtime.getRuntime().availableProcessors());
+        try (ShipmentWriter orderOutput = new ShipmentWriter(Path.of("orders_out.txt"));
+             ShipmentWriter productOutput = new ShipmentWriter(Path.of("order_products_out.txt"))) {
+            return shipOrders(ordersFile, productsFile, fileSize, workerCount, orderOutput,
+                    productOutput);
+        }
+    }
+
+    private static List<OrderWorker> shipOrders(Path ordersFile, Path productsFile, long fileSize,
+                                               int workerCount, ShipmentWriter orderOutput,
+                                               ShipmentWriter productOutput)
+            throws IOException, InterruptedException {
         List<OrderWorker> workers = new ArrayList<>(workerCount);
         List<Thread> orderThreads = new ArrayList<>(workerCount);
         LinkedBlockingQueue<ProductTask> warehouseTasks = new LinkedBlockingQueue<>();
         List<Thread> warehouseThreads = new ArrayList<>(workerCount);
         LoadingRamp ramp = new LoadingRamp();
         List<Thread> courierThreads = new ArrayList<>(workerCount);
+        WorkerFailure workerFailure = new WorkerFailure();
         CyclicBarrier partitionBarrier = new CyclicBarrier(workerCount,
                 () -> assignOrderRanges(workers, fileSize));
+        CyclicBarrier waveBarrier = new CyclicBarrier(workerCount + 1);
 
         for (int i = 0; i < workerCount; i++) {
             long startOffset = fileSize * i / workerCount;
             long endOffset = fileSize * (i + 1) / workerCount;
             OrderWorker worker = new OrderWorker(ordersFile, productsFile, startOffset, endOffset,
-                    fileSize, partitionBarrier);
+                    fileSize, partitionBarrier, waveBarrier, warehouseTasks, orderOutput,
+                    workerFailure::report);
             workers.add(worker);
             orderThreads.add(new Thread(worker, "order-worker-" + i));
-            warehouseThreads.add(new Thread(new WarehouseWorker(warehouseTasks),
-                    "warehouse-worker-" + i));
-            courierThreads.add(new Thread(new CourierWorker(ramp), "courier-worker-" + i));
+            warehouseThreads.add(new Thread(new WarehouseWorker(warehouseTasks,
+                    productOutput, ramp, workerFailure::report), "warehouse-worker-" + i));
+            courierThreads.add(new Thread(new CourierWorker(ramp, workerFailure::report),
+                    "courier-worker-" + i));
         }
 
         boolean finished = false;
         try {
+            Order.Tier[] tiers = Order.Tier.values();
+            ramp.openWave(tiers[0]);
             courierThreads.forEach(Thread::start);
             warehouseThreads.forEach(Thread::start);
             orderThreads.forEach(Thread::start);
 
-            for (Thread thread : orderThreads) {
-                thread.join();
-            }
-            for (OrderWorker worker : workers) {
-                if (worker.failure != null) {
-                    throw worker.failure;
+            for (int wave = 0; wave < tiers.length; wave++) {
+                // Wait until the agents have written every order in this wave
+                waveBarrier.await();
+                ramp.closeProduction();
+                ramp.awaitWaveCompletion();
+                if (wave + 1 < tiers.length) {
+                    ramp.openWave(tiers[wave + 1]);
                 }
+                // Release the agents only after all trips have finished
+                waveBarrier.await();
             }
 
             for (int i = 0; i < warehouseThreads.size(); i++) {
                 warehouseTasks.add(ProductTask.STOP);
             }
             ramp.shutdown();
+            for (Thread thread : orderThreads) {
+                thread.join();
+            }
             for (Thread thread : warehouseThreads) {
                 thread.join();
             }
             for (Thread thread : courierThreads) {
                 thread.join();
             }
+            if (Thread.interrupted()) {
+                throw new InterruptedException();
+            }
             finished = true;
             return workers;
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw exception;
+        } catch (InterruptedException | BrokenBarrierException | RuntimeException exception) {
+            Throwable cause = workerFailure.stopReporting();
+            if (cause != null) {
+                // Consume the wakeup sent by the failed worker
+                Thread.interrupted();
+                if (cause instanceof IOException ioException) {
+                    throw ioException;
+                }
+                if (cause instanceof Error error) {
+                    throw error;
+                }
+                throw new IOException("Shipping worker failed", cause);
+            }
+            if (exception instanceof InterruptedException interruption) {
+                Thread.currentThread().interrupt();
+                throw interruption;
+            }
+            if (exception instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new IOException("Wave coordination was interrupted", exception);
         } finally {
             if (!finished) {
+                workerFailure.stopReporting();
                 orderThreads.forEach(Thread::interrupt);
                 warehouseThreads.forEach(Thread::interrupt);
                 courierThreads.forEach(Thread::interrupt);
@@ -112,9 +158,6 @@ public class Tema1 {
         List<Long> lineStarts = new ArrayList<>();
         lineStarts.add(0L);
         for (OrderWorker worker : workers) {
-            if (worker.failure != null) {
-                return;
-            }
             lineStarts.addAll(worker.lineStartsFound);
         }
 
@@ -129,6 +172,24 @@ public class Tema1 {
                 worker.orderCount = orderCount;
                 firstOrder += orderCount;
             }
+        }
+    }
+
+    private static final class WorkerFailure {
+        private final Thread coordinator = Thread.currentThread();
+        private Throwable cause;
+        private boolean reportingStopped;
+
+        synchronized void report(Throwable failure) {
+            if (!reportingStopped && cause == null) {
+                cause = failure;
+                coordinator.interrupt();
+            }
+        }
+
+        synchronized Throwable stopReporting() {
+            reportingStopped = true;
+            return cause;
         }
     }
 }
