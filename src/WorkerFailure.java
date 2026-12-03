@@ -5,11 +5,13 @@ import java.util.concurrent.Semaphore;
 
 final class WorkerFailure {
     private final LoadingRamp ramp;
+    private final WarehouseTaskQueue warehouseTasks;
     private final Set<Semaphore> waitingOrders = new HashSet<>();
     private volatile Throwable cause;
 
-    WorkerFailure(LoadingRamp ramp) {
+    WorkerFailure(LoadingRamp ramp, WarehouseTaskQueue warehouseTasks) {
         this.ramp = ramp;
+        this.warehouseTasks = warehouseTasks;
     }
 
     synchronized void report(Throwable failure) {
@@ -19,6 +21,7 @@ final class WorkerFailure {
 
         cause = failure;
         notifyAll();
+        warehouseTasks.abort();
         ramp.abort(failure);
 
         // One wake-up is enough because agents check cancellation after every permit

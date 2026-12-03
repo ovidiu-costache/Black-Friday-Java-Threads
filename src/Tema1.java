@@ -3,7 +3,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
 
 public class Tema1 {
@@ -52,9 +51,9 @@ public class Tema1 {
         List<Thread> warehouseThreads = new ArrayList<>(workerCount);
         List<Thread> courierThreads = new ArrayList<>(workerCount);
 
-        LinkedBlockingQueue<ProductTask> warehouseTasks = new LinkedBlockingQueue<>();
+        WarehouseTaskQueue warehouseTasks = new WarehouseTaskQueue();
         LoadingRamp ramp = new LoadingRamp();
-        WorkerFailure workerFailure = new WorkerFailure(ramp);
+        WorkerFailure workerFailure = new WorkerFailure(ramp, warehouseTasks);
 
         Consumer<Throwable> failureHandler = new Consumer<Throwable>() {
             @Override
@@ -143,9 +142,7 @@ public class Tema1 {
             joinWorkers(orderThreads, workerFailure);
 
             // No agent can enqueue more work after this point
-            for (int i = 0; i < warehouseThreads.size(); i++) {
-                warehouseTasks.add(ProductTask.STOP);
-            }
+            warehouseTasks.close();
 
             joinWorkers(warehouseThreads, workerFailure);
             joinWorkers(courierThreads, workerFailure);

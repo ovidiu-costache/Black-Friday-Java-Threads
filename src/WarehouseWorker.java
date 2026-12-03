@@ -1,15 +1,14 @@
 import java.io.IOException;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
 
 class WarehouseWorker implements Runnable {
-    private final LinkedBlockingQueue<ProductTask> tasks;
+    private final WarehouseTaskQueue tasks;
     private final ShipmentWriter productOutput;
     private final LoadingRamp ramp;
     private final ShipmentStatistics statistics;
     private final Consumer<Throwable> reportFailure;
 
-    WarehouseWorker(LinkedBlockingQueue<ProductTask> tasks, ShipmentWriter productOutput,
+    WarehouseWorker(WarehouseTaskQueue tasks, ShipmentWriter productOutput,
                     LoadingRamp ramp, ShipmentStatistics statistics,
                     Consumer<Throwable> reportFailure) {
         this.tasks = tasks;
@@ -25,7 +24,7 @@ class WarehouseWorker implements Runnable {
             while (true) {
                 ProductTask task = tasks.take();
 
-                if (task == ProductTask.STOP) {
+                if (task == null) {
                     return;
                 }
 

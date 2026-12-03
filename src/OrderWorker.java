@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 
 class OrderWorker implements Runnable {
@@ -22,7 +21,7 @@ class OrderWorker implements Runnable {
     private final long fileSize;
     private final WorkerFailure.Barrier partitionBarrier;
     private final WorkerFailure.Barrier waveBarrier;
-    private final LinkedBlockingQueue<ProductTask> warehouseTasks;
+    private final WarehouseTaskQueue warehouseTasks;
     private final ShipmentWriter orderOutput;
     private final ShipmentStatistics statistics;
     private final WorkerFailure workerFailure;
@@ -35,7 +34,7 @@ class OrderWorker implements Runnable {
 
     OrderWorker(Path ordersFile, Path productsFile, long startOffset, long endOffset, long fileSize,
                 WorkerFailure.Barrier partitionBarrier, WorkerFailure.Barrier waveBarrier,
-                LinkedBlockingQueue<ProductTask> warehouseTasks, ShipmentWriter orderOutput,
+                WarehouseTaskQueue warehouseTasks, ShipmentWriter orderOutput,
                 ShipmentStatistics statistics, WorkerFailure workerFailure) {
         this.ordersFile = ordersFile;
         this.productsFile = productsFile;
