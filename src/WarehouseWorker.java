@@ -40,10 +40,7 @@ class WarehouseWorker implements Runnable {
 
                 task.completion().release();
             }
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            reportFailure.accept(exception);
-        } catch (IOException | RuntimeException | Error failure) {
+        } catch (InterruptedException | IOException | RuntimeException | Error failure) {
             reportFailure.accept(failure);
         }
     }

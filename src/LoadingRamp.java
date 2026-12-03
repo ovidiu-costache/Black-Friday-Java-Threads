@@ -16,7 +16,7 @@ final class LoadingRamp {
     private Order.Tier currentTier;
     private boolean productionOpen;
     private boolean stopped;
-    private InterruptedException interruption;
+    private Throwable failure;
     private int completedTrips;
 
     synchronized void openWave(Order.Tier tier) {
@@ -72,10 +72,6 @@ final class LoadingRamp {
             wait();
         }
 
-        if (Thread.interrupted()) {
-            throw new InterruptedException();
-        }
-
         if (stopped) {
             return null;
         }
@@ -127,9 +123,9 @@ final class LoadingRamp {
         notifyAll();
     }
 
-    synchronized void abort(InterruptedException cause) {
+    synchronized void abort(Throwable cause) {
         if (!stopped) {
-            interruption = cause;
+            failure = cause;
             stopped = true;
             products.clear();
             notifyAll();
@@ -160,7 +156,7 @@ final class LoadingRamp {
 
     private void checkRunning() {
         if (stopped) {
-            throw new IllegalStateException("Loading ramp is stopped", interruption);
+            throw new IllegalStateException("Loading ramp is stopped", failure);
         }
     }
 }

@@ -11,11 +11,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.BrokenBarrierException;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
-import java.util.function.Consumer;
 
 class OrderWorker implements Runnable {
     private final Path ordersFile;
@@ -23,12 +20,12 @@ class OrderWorker implements Runnable {
     private final long startOffset;
     private final long endOffset;
     private final long fileSize;
-    private final CyclicBarrier partitionBarrier;
-    private final CyclicBarrier waveBarrier;
+    private final WorkerFailure.Barrier partitionBarrier;
+    private final WorkerFailure.Barrier waveBarrier;
     private final LinkedBlockingQueue<ProductTask> warehouseTasks;
     private final ShipmentWriter orderOutput;
     private final ShipmentStatistics statistics;
-    private final Consumer<Throwable> reportFailure;
+    private final WorkerFailure workerFailure;
 
     final List<Long> lineStartsFound = new ArrayList<>();
     final List<Order> orders = new ArrayList<>();
@@ -37,9 +34,9 @@ class OrderWorker implements Runnable {
     int orderCount;
 
     OrderWorker(Path ordersFile, Path productsFile, long startOffset, long endOffset, long fileSize,
-                CyclicBarrier partitionBarrier, CyclicBarrier waveBarrier,
+                WorkerFailure.Barrier partitionBarrier, WorkerFailure.Barrier waveBarrier,
                 LinkedBlockingQueue<ProductTask> warehouseTasks, ShipmentWriter orderOutput,
-                ShipmentStatistics statistics, Consumer<Throwable> reportFailure) {
+                ShipmentStatistics statistics, WorkerFailure workerFailure) {
         this.ordersFile = ordersFile;
         this.productsFile = productsFile;
         this.startOffset = startOffset;
@@ -50,7 +47,7 @@ class OrderWorker implements Runnable {
         this.warehouseTasks = warehouseTasks;
         this.orderOutput = orderOutput;
         this.statistics = statistics;
-        this.reportFailure = reportFailure;
+        this.workerFailure = workerFailure;
     }
 
     @Override
@@ -70,13 +67,8 @@ class OrderWorker implements Runnable {
                 waveBarrier.await();
                 waveBarrier.await();
             }
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            reportFailure.accept(exception);
-        } catch (BrokenBarrierException exception) {
-            // The participant that broke the barrier reports the cause
-        } catch (IOException | RuntimeException | Error failure) {
-            reportFailure.accept(failure);
+        } catch (InterruptedException | IOException | RuntimeException | Error failure) {
+            workerFailure.report(failure);
         }
     }
 
@@ -89,18 +81,19 @@ class OrderWorker implements Runnable {
             Semaphore completion = new Semaphore(0);
 
             for (String productId : productsByOrder.get(order.id())) {
+                workerFailure.checkRunning();
                 ProductTask task = new ProductTask(order, productId, completion);
-                warehouseTasks.put(task);
+                warehouseTasks.add(task);
             }
 
-            completion.acquire(order.productCount());
+            workerFailure.awaitProducts(completion, order.productCount());
 
             orderOutput.writeShipped(order.id() + "," + order.productCount());
             statistics.recordOrder(tier);
         }
     }
 
-    private void findLineStarts() throws IOException, InterruptedException {
+    private void findLineStarts() throws IOException {
         if (startOffset == endOffset) {
             return;
         }
@@ -109,9 +102,7 @@ class OrderWorker implements Runnable {
             input.skipNBytes(startOffset);
 
             for (long position = startOffset; position < endOffset; position++) {
-                if (Thread.interrupted()) {
-                    throw new InterruptedException();
-                }
+                workerFailure.checkRunning();
 
                 int currentByte = input.read();
 
@@ -128,7 +119,7 @@ class OrderWorker implements Runnable {
         }
     }
 
-    private void readAssignedOrders() throws IOException, InterruptedException {
+    private void readAssignedOrders() throws IOException {
         try (InputStream input = Files.newInputStream(ordersFile)) {
             input.skipNBytes(readOffset);
 
@@ -136,9 +127,7 @@ class OrderWorker implements Runnable {
                     new InputStreamReader(input, StandardCharsets.UTF_8))) {
 
                 for (int i = 0; i < orderCount; i++) {
-                    if (Thread.interrupted()) {
-                        throw new InterruptedException();
-                    }
+                    workerFailure.checkRunning();
 
                     String line = reader.readLine();
 
@@ -153,7 +142,7 @@ class OrderWorker implements Runnable {
         }
     }
 
-    private void indexAssignedProducts() throws IOException, InterruptedException {
+    private void indexAssignedProducts() throws IOException {
         for (Order order : orders) {
             if (order.productCount() > 0) {
                 productsByOrder.put(order.id(), new ArrayList<>());
@@ -168,9 +157,7 @@ class OrderWorker implements Runnable {
             String line;
 
             while ((line = reader.readLine()) != null) {
-                if (Thread.currentThread().isInterrupted()) {
-                    throw new InterruptedException();
-                }
+                workerFailure.checkRunning();
 
                 int separator = line.indexOf(',');
 

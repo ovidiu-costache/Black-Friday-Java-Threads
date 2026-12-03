@@ -22,7 +22,6 @@ final class CourierWorker implements Runnable {
                 ramp.finishTrip(trip);
             }
         } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
             reportFailure.accept(exception);
             ramp.abort(exception);
         } catch (RuntimeException | Error failure) {

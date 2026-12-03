@@ -3,8 +3,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.BrokenBarrierException;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
 
@@ -56,7 +54,7 @@ public class Tema1 {
 
         LinkedBlockingQueue<ProductTask> warehouseTasks = new LinkedBlockingQueue<>();
         LoadingRamp ramp = new LoadingRamp();
-        WorkerFailure workerFailure = new WorkerFailure();
+        WorkerFailure workerFailure = new WorkerFailure(ramp);
 
         Consumer<Throwable> failureHandler = new Consumer<Throwable>() {
             @Override
@@ -72,8 +70,8 @@ public class Tema1 {
             }
         };
 
-        CyclicBarrier partitionBarrier = new CyclicBarrier(workerCount, partitionAction);
-        CyclicBarrier waveBarrier = new CyclicBarrier(workerCount + 1);
+        WorkerFailure.Barrier partitionBarrier = workerFailure.new Barrier(workerCount, partitionAction);
+        WorkerFailure.Barrier waveBarrier = workerFailure.new Barrier(workerCount + 1, null);
 
         for (int i = 0; i < workerCount; i++) {
             long startByte = i * fileSize / workerCount;
@@ -83,7 +81,7 @@ public class Tema1 {
                     ordersFile, productsFile, startByte, endByte,
                     fileSize, partitionBarrier, waveBarrier,
                     warehouseTasks, orderOutput, statistics,
-                    failureHandler
+                    workerFailure
             );
 
             Thread orderThread = new Thread(orderWorker, "order-worker-" + i);
@@ -104,8 +102,6 @@ public class Tema1 {
             Thread courierThread = new Thread(courierWorker, "courier-worker-" + i);
             courierThreads.add(courierThread);
         }
-
-        boolean finished = false;
 
         try {
             Order.Tier[] tiers = Order.Tier.values();
@@ -140,96 +136,36 @@ public class Tema1 {
                 waveBarrier.await();
             }
 
+            ramp.shutdown();
+        } catch (InterruptedException | RuntimeException | Error failure) {
+            workerFailure.report(failure);
+        } finally {
+            joinWorkers(orderThreads, workerFailure);
+
+            // No agent can enqueue more work after this point
             for (int i = 0; i < warehouseThreads.size(); i++) {
                 warehouseTasks.add(ProductTask.STOP);
             }
 
-            ramp.shutdown();
-
-            for (Thread thread : orderThreads) {
-                thread.join();
-            }
-
-            for (Thread thread : warehouseThreads) {
-                thread.join();
-            }
-
-            for (Thread thread : courierThreads) {
-                thread.join();
-            }
-
-            if (Thread.interrupted()) {
-                throw new InterruptedException();
-            }
-
-            finished = true;
-
-            return workers;
-        } catch (InterruptedException | BrokenBarrierException | RuntimeException exception) {
-            Throwable cause = workerFailure.stopReporting();
-
-            if (cause != null) {
-                Thread.interrupted();
-
-                if (cause instanceof IOException ioException) {
-                    throw ioException;
-                }
-
-                if (cause instanceof Error error) {
-                    throw error;
-                }
-
-                throw new IOException("Shipping worker failed", cause);
-            }
-
-            if (exception instanceof InterruptedException interruption) {
-                Thread.currentThread().interrupt();
-                throw interruption;
-            }
-
-            if (exception instanceof RuntimeException runtimeException) {
-                throw runtimeException;
-            }
-
-            throw new IOException("Wave coordination was interrupted", exception);
-        } finally {
-            if (!finished) {
-                workerFailure.stopReporting();
-
-                for (Thread thread : orderThreads) {
-                    thread.interrupt();
-                }
-
-                for (Thread thread : warehouseThreads) {
-                    thread.interrupt();
-                }
-
-                for (Thread thread : courierThreads) {
-                    thread.interrupt();
-                }
-
-                joinCancelledWorkers(orderThreads);
-                joinCancelledWorkers(warehouseThreads);
-                joinCancelledWorkers(courierThreads);
-            }
+            joinWorkers(warehouseThreads, workerFailure);
+            joinWorkers(courierThreads, workerFailure);
         }
+
+        workerFailure.rethrow();
+
+        return workers;
     }
 
-    private static void joinCancelledWorkers(List<Thread> threads) {
-        boolean interrupted = Thread.interrupted();
-
+    private static void joinWorkers(List<Thread> threads, WorkerFailure workerFailure) {
         for (Thread thread : threads) {
-            while (thread.isAlive()) {
+            while (true) {
                 try {
                     thread.join();
+                    break;
                 } catch (InterruptedException exception) {
-                    interrupted = true;
+                    workerFailure.report(exception);
                 }
             }
-        }
-
-        if (interrupted) {
-            Thread.currentThread().interrupt();
         }
     }
 

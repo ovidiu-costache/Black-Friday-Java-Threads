@@ -11,11 +11,7 @@ final class ShipmentWriter implements AutoCloseable {
         writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8);
     }
 
-    synchronized void writeShipped(String shipment) throws IOException, InterruptedException {
-        if (Thread.interrupted()) {
-            throw new InterruptedException();
-        }
-
+    synchronized void writeShipped(String shipment) throws IOException {
         writer.write(shipment + ",shipped\n");
         writer.flush();
     }
