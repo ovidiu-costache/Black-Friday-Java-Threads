@@ -12,8 +12,13 @@ final class CourierWorker implements Runnable {
     @Override
     public void run() {
         try {
-            LoadingRamp.Trip trip;
-            while ((trip = ramp.takeTrip()) != null) {
+            while (true) {
+                Trip trip = ramp.takeTrip();
+
+                if (trip == null) {
+                    break;
+                }
+
                 ramp.finishTrip(trip);
             }
         } catch (InterruptedException exception) {

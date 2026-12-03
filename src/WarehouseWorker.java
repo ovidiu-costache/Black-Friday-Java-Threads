@@ -24,14 +24,20 @@ class WarehouseWorker implements Runnable {
         try {
             while (true) {
                 ProductTask task = tasks.take();
+
                 if (task == ProductTask.STOP) {
                     return;
                 }
+
                 // Prepare the shipping label as the dummy processing step
                 String shippingLabel = task.order().id() + "," + task.productId();
+
                 productOutput.writeShipped(shippingLabel);
+
                 ramp.put(task);
+
                 statistics.recordProduct(task.order().tier(), task.productId());
+
                 task.completion().release();
             }
         } catch (InterruptedException exception) {

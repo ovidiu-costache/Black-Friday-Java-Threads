@@ -59,12 +59,12 @@ public final class LoadingRampTest {
         LoadingRamp ramp = fullRamp();
         ProductTask extra = product(Order.Tier.EXPRESS);
         Thread producer = startWaiting(ramp, () -> ramp.put(extra));
-        LoadingRamp.Trip first = ramp.takeTrip();
+        Trip first = ramp.takeTrip();
         check(first.products().size() == 10, "A full ramp must release ten products at once");
         join(producer);
         ramp.closeProduction();
-        LoadingRamp.Trip second = ramp.takeTrip();
-        LoadingRamp.Trip last = ramp.takeTrip();
+        Trip second = ramp.takeTrip();
+        Trip last = ramp.takeTrip();
         check(second.products().size() == 10, "A full batch must precede the remainder");
         check(last.products().size() == 1 && last.products().getFirst() == extra,
                 "The last trip must carry the blocked producer's product");
@@ -83,7 +83,7 @@ public final class LoadingRampTest {
             products.add(product(Order.Tier.EXPRESS));
             ramp.put(products.getLast());
         }
-        AtomicReference<LoadingRamp.Trip> first = new AtomicReference<>();
+        AtomicReference<Trip> first = new AtomicReference<>();
         Thread firstCourier = startWaiting(ramp, () -> first.set(ramp.takeTrip()));
         products.add(product(Order.Tier.EXPRESS));
         ramp.put(products.getLast());
@@ -93,12 +93,12 @@ public final class LoadingRampTest {
         ProductTask remainder = product(Order.Tier.EXPRESS);
         ramp.put(remainder);
         expectIllegalState(() -> ramp.put(product(Order.Tier.STANDARD)));
-        AtomicReference<LoadingRamp.Trip> last = new AtomicReference<>();
+        AtomicReference<Trip> last = new AtomicReference<>();
         Thread lastCourier = startWaiting(ramp, () -> last.set(ramp.takeTrip()));
         ramp.closeProduction();
         join(lastCourier);
         check(last.get().products().equals(List.of(remainder)), "Wrong partial batch");
-        AtomicReference<LoadingRamp.Trip> extra = new AtomicReference<>();
+        AtomicReference<Trip> extra = new AtomicReference<>();
         Thread extraCourier = startWaiting(ramp, () -> extra.set(ramp.takeTrip()));
 
         AtomicReference<Integer> trips = new AtomicReference<>();
@@ -138,7 +138,7 @@ public final class LoadingRampTest {
         LoadingRamp ramp = fullRamp();
         ramp.closeProduction();
         checkTripSize(ramp, 10);
-        LoadingRamp.Trip held = ramp.takeTrip();
+        Trip held = ramp.takeTrip();
         Thread coordinator = startWaiting(ramp, () -> expectInterrupted(ramp::awaitWaveCompletion));
         coordinator.interrupt();
         join(coordinator);
@@ -163,7 +163,7 @@ public final class LoadingRampTest {
         LoadingRamp drainingRamp = fullRamp();
         drainingRamp.closeProduction();
         checkTripSize(drainingRamp, 10);
-        LoadingRamp.Trip held = drainingRamp.takeTrip();
+        Trip held = drainingRamp.takeTrip();
         Thread coordinator = startWaiting(drainingRamp, () ->
                 expectIllegalState(drainingRamp::awaitWaveCompletion));
         Thread waitingCourier = startWaiting(drainingRamp, () ->
@@ -213,7 +213,7 @@ public final class LoadingRampTest {
     }
 
     private static void checkTripSize(LoadingRamp ramp, int size) throws InterruptedException {
-        LoadingRamp.Trip trip = ramp.takeTrip();
+        Trip trip = ramp.takeTrip();
         check(trip.products().size() == size, "Wrong batch size");
         ramp.finishTrip(trip);
     }

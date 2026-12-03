@@ -15,6 +15,7 @@ final class ShipmentWriter implements AutoCloseable {
         if (Thread.interrupted()) {
             throw new InterruptedException();
         }
+
         writer.write(shipment + ",shipped\n");
         writer.flush();
     }
