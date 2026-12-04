@@ -1,21 +1,20 @@
 import java.io.IOException;
-import java.util.function.Consumer;
 
 class WarehouseWorker implements Runnable {
     private final WarehouseTaskQueue tasks;
     private final ShipmentWriter productOutput;
     private final LoadingRamp ramp;
     private final ShipmentStatistics statistics;
-    private final Consumer<Throwable> reportFailure;
+    private final WorkerFailure workerFailure;
 
     WarehouseWorker(WarehouseTaskQueue tasks, ShipmentWriter productOutput,
                     LoadingRamp ramp, ShipmentStatistics statistics,
-                    Consumer<Throwable> reportFailure) {
+                    WorkerFailure workerFailure) {
         this.tasks = tasks;
         this.productOutput = productOutput;
         this.ramp = ramp;
         this.statistics = statistics;
-        this.reportFailure = reportFailure;
+        this.workerFailure = workerFailure;
     }
 
     @Override
@@ -40,7 +39,7 @@ class WarehouseWorker implements Runnable {
                 task.completion().release();
             }
         } catch (InterruptedException | IOException | RuntimeException | Error failure) {
-            reportFailure.accept(failure);
+            workerFailure.report(failure);
         }
     }
 }
