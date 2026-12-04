@@ -1,10 +1,8 @@
 final class CourierWorker implements Runnable {
     private final LoadingRamp ramp;
-    private final WorkerFailure workerFailure;
 
-    CourierWorker(LoadingRamp ramp, WorkerFailure workerFailure) {
+    CourierWorker(LoadingRamp ramp) {
         this.ramp = ramp;
-        this.workerFailure = workerFailure;
     }
 
     @Override
@@ -19,8 +17,8 @@ final class CourierWorker implements Runnable {
 
                 ramp.finishTrip(trip);
             }
-        } catch (InterruptedException | RuntimeException | Error failure) {
-            workerFailure.report(failure);
+        } catch (InterruptedException exception) {
+            exception.printStackTrace();
         }
     }
 }

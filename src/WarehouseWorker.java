@@ -5,16 +5,13 @@ class WarehouseWorker implements Runnable {
     private final ShipmentWriter productOutput;
     private final LoadingRamp ramp;
     private final ShipmentStatistics statistics;
-    private final WorkerFailure workerFailure;
 
     WarehouseWorker(WarehouseTaskQueue tasks, ShipmentWriter productOutput,
-                    LoadingRamp ramp, ShipmentStatistics statistics,
-                    WorkerFailure workerFailure) {
+                    LoadingRamp ramp, ShipmentStatistics statistics) {
         this.tasks = tasks;
         this.productOutput = productOutput;
         this.ramp = ramp;
         this.statistics = statistics;
-        this.workerFailure = workerFailure;
     }
 
     @Override
@@ -38,8 +35,8 @@ class WarehouseWorker implements Runnable {
 
                 task.completion().release();
             }
-        } catch (InterruptedException | IOException | RuntimeException | Error failure) {
-            workerFailure.report(failure);
+        } catch (InterruptedException | IOException exception) {
+            exception.printStackTrace();
         }
     }
 }
