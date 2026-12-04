@@ -133,19 +133,7 @@ final class LoadingRamp {
     }
 
     private boolean isWaveComplete() {
-        if (productionOpen) {
-            return false;
-        }
-
-        if (!products.isEmpty()) {
-            return false;
-        }
-
-        if (!activeTrips.isEmpty()) {
-            return false;
-        }
-
-        return true;
+        return !productionOpen && products.isEmpty() && activeTrips.isEmpty();
     }
 
     private void checkWaveComplete() {

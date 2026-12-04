@@ -1,12 +1,10 @@
-import java.util.function.Consumer;
-
 final class CourierWorker implements Runnable {
     private final LoadingRamp ramp;
-    private final Consumer<Throwable> reportFailure;
+    private final WorkerFailure workerFailure;
 
-    CourierWorker(LoadingRamp ramp, Consumer<Throwable> reportFailure) {
+    CourierWorker(LoadingRamp ramp, WorkerFailure workerFailure) {
         this.ramp = ramp;
-        this.reportFailure = reportFailure;
+        this.workerFailure = workerFailure;
     }
 
     @Override
@@ -21,11 +19,8 @@ final class CourierWorker implements Runnable {
 
                 ramp.finishTrip(trip);
             }
-        } catch (InterruptedException exception) {
-            reportFailure.accept(exception);
-            ramp.abort(exception);
-        } catch (RuntimeException | Error failure) {
-            reportFailure.accept(failure);
+        } catch (InterruptedException | RuntimeException | Error failure) {
+            workerFailure.report(failure);
         }
     }
 }

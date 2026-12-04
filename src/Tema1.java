@@ -3,7 +3,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 
 public class Tema1 {
     public static void main(String[] args) throws IOException, InterruptedException {
@@ -15,15 +14,6 @@ public class Tema1 {
     }
 
     private static void run(Path inputFolder, int maxThreads) throws IOException, InterruptedException {
-        ShipmentStatistics statistics = new ShipmentStatistics();
-
-        int workerCount = loadOrderWorkers(inputFolder, maxThreads, statistics).size();
-
-        statistics.writeOutputs(workerCount);
-    }
-
-    static List<OrderWorker> loadOrderWorkers(Path inputFolder, int maxThreads, ShipmentStatistics statistics)
-            throws IOException, InterruptedException {
         if (maxThreads < 1) {
             throw new IllegalArgumentException("P must be positive");
         }
@@ -33,17 +23,20 @@ public class Tema1 {
 
         long fileSize = Files.size(ordersFile);
         int workerCount = Math.min(maxThreads, Runtime.getRuntime().availableProcessors());
+        ShipmentStatistics statistics = new ShipmentStatistics();
 
         try (ShipmentWriter orderOutput = new ShipmentWriter(Path.of("orders_out.txt"));
              ShipmentWriter productOutput = new ShipmentWriter(Path.of("order_products_out.txt"))) {
-            return shipOrders(ordersFile, productsFile, fileSize, workerCount, orderOutput, productOutput, statistics);
+            shipOrders(ordersFile, productsFile, fileSize, workerCount, orderOutput, productOutput, statistics);
         }
+
+        statistics.writeOutputs(workerCount);
     }
 
-    private static List<OrderWorker> shipOrders(Path ordersFile, Path productsFile, long fileSize,
-                                               int workerCount, ShipmentWriter orderOutput,
-                                               ShipmentWriter productOutput,
-                                               ShipmentStatistics statistics)
+    private static void shipOrders(Path ordersFile, Path productsFile, long fileSize,
+                                   int workerCount, ShipmentWriter orderOutput,
+                                   ShipmentWriter productOutput,
+                                   ShipmentStatistics statistics)
             throws IOException, InterruptedException {
         List<OrderWorker> workers = new ArrayList<>(workerCount);
 
@@ -54,13 +47,6 @@ public class Tema1 {
         WarehouseTaskQueue warehouseTasks = new WarehouseTaskQueue();
         LoadingRamp ramp = new LoadingRamp();
         WorkerFailure workerFailure = new WorkerFailure(ramp, warehouseTasks);
-
-        Consumer<Throwable> failureHandler = new Consumer<Throwable>() {
-            @Override
-            public void accept(Throwable failure) {
-                workerFailure.report(failure);
-            }
-        };
 
         Runnable partitionAction = new Runnable() {
             @Override
@@ -90,13 +76,13 @@ public class Tema1 {
 
             WarehouseWorker warehouseWorker = new WarehouseWorker(
                     warehouseTasks, productOutput, ramp, statistics,
-                    failureHandler
+                    workerFailure
             );
 
             Thread warehouseThread = new Thread(warehouseWorker, "warehouse-worker-" + i);
             warehouseThreads.add(warehouseThread);
 
-            CourierWorker courierWorker = new CourierWorker(ramp, failureHandler);
+            CourierWorker courierWorker = new CourierWorker(ramp, workerFailure);
 
             Thread courierThread = new Thread(courierWorker, "courier-worker-" + i);
             courierThreads.add(courierThread);
@@ -149,8 +135,6 @@ public class Tema1 {
         }
 
         workerFailure.rethrow();
-
-        return workers;
     }
 
     private static void joinWorkers(List<Thread> threads, WorkerFailure workerFailure) {
