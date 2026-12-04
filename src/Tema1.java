@@ -3,9 +3,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
 
 public class Tema1 {
-    public static void main(String[] args) throws IOException, InterruptedException {
+    public static void main(String[] args)
+            throws IOException, InterruptedException, BrokenBarrierException {
         if (args.length != 2) {
             throw new IllegalArgumentException("Expected 2 arguments: input folder and number of threads.");
         }
@@ -13,7 +16,8 @@ public class Tema1 {
         run(Path.of(args[0]), Integer.parseInt(args[1]));
     }
 
-    private static void run(Path inputFolder, int maxThreads) throws IOException, InterruptedException {
+    private static void run(Path inputFolder, int maxThreads)
+            throws IOException, InterruptedException, BrokenBarrierException {
         if (maxThreads < 1) {
             throw new IllegalArgumentException("P must be positive");
         }
@@ -37,7 +41,7 @@ public class Tema1 {
                                    int workerCount, ShipmentWriter orderOutput,
                                    ShipmentWriter productOutput,
                                    ShipmentStatistics statistics)
-            throws IOException, InterruptedException {
+            throws InterruptedException, BrokenBarrierException {
         List<OrderWorker> workers = new ArrayList<>(workerCount);
 
         List<Thread> orderThreads = new ArrayList<>(workerCount);
@@ -46,7 +50,6 @@ public class Tema1 {
 
         WarehouseTaskQueue warehouseTasks = new WarehouseTaskQueue();
         LoadingRamp ramp = new LoadingRamp();
-        WorkerFailure workerFailure = new WorkerFailure(ramp, warehouseTasks);
 
         Runnable partitionAction = new Runnable() {
             @Override
@@ -55,8 +58,10 @@ public class Tema1 {
             }
         };
 
-        WorkerFailure.Barrier partitionBarrier = workerFailure.new Barrier(workerCount, partitionAction);
-        WorkerFailure.Barrier waveBarrier = workerFailure.new Barrier(workerCount + 1, null);
+        CyclicBarrier partitionBarrier = new CyclicBarrier(workerCount, partitionAction);
+
+        // Main also waits at the wave barrier
+        CyclicBarrier waveBarrier = new CyclicBarrier(workerCount + 1);
 
         for (int i = 0; i < workerCount; i++) {
             long startByte = i * fileSize / workerCount;
@@ -65,8 +70,7 @@ public class Tema1 {
             OrderWorker orderWorker = new OrderWorker(
                     ordersFile, productsFile, startByte, endByte,
                     fileSize, partitionBarrier, waveBarrier,
-                    warehouseTasks, orderOutput, statistics,
-                    workerFailure
+                    warehouseTasks, orderOutput, statistics
             );
 
             Thread orderThread = new Thread(orderWorker, "order-worker-" + i);
@@ -74,79 +78,68 @@ public class Tema1 {
             workers.add(orderWorker);
             orderThreads.add(orderThread);
 
-            WarehouseWorker warehouseWorker = new WarehouseWorker(
-                    warehouseTasks, productOutput, ramp, statistics,
-                    workerFailure
-            );
+            WarehouseWorker warehouseWorker = new WarehouseWorker(warehouseTasks, productOutput, ramp, statistics);
 
             Thread warehouseThread = new Thread(warehouseWorker, "warehouse-worker-" + i);
             warehouseThreads.add(warehouseThread);
 
-            CourierWorker courierWorker = new CourierWorker(ramp, workerFailure);
+            CourierWorker courierWorker = new CourierWorker(ramp);
 
             Thread courierThread = new Thread(courierWorker, "courier-worker-" + i);
             courierThreads.add(courierThread);
         }
 
-        try {
-            Order.Tier[] tiers = Order.Tier.values();
-            ramp.openWave(tiers[0]);
+        Order.Tier[] tiers = Order.Tier.values();
+        ramp.openWave(tiers[0]);
 
-            for (Thread thread : courierThreads) {
-                thread.start();
-            }
-
-            for (Thread thread : warehouseThreads) {
-                thread.start();
-            }
-
-            for (Thread thread : orderThreads) {
-                thread.start();
-            }
-
-            for (int wave = 0; wave < tiers.length; wave++) {
-                // Wait until all orders in the current wave are shipped
-                waveBarrier.await();
-
-                ramp.closeProduction();
-
-                int trips = ramp.awaitWaveCompletion();
-                statistics.recordCompletedTrips(tiers[wave], trips);
-
-                if (wave + 1 < tiers.length) {
-                    ramp.openWave(tiers[wave + 1]);
-                }
-
-                // Wait until all trips are finished before continuing
-                waveBarrier.await();
-            }
-
-            ramp.shutdown();
-        } catch (InterruptedException | RuntimeException | Error failure) {
-            workerFailure.report(failure);
-        } finally {
-            joinWorkers(orderThreads, workerFailure);
-
-            // No agent can enqueue more work after this point
-            warehouseTasks.close();
-
-            joinWorkers(warehouseThreads, workerFailure);
-            joinWorkers(courierThreads, workerFailure);
+        for (Thread thread : courierThreads) {
+            thread.start();
         }
 
-        workerFailure.rethrow();
+        for (Thread thread : warehouseThreads) {
+            thread.start();
+        }
+
+        for (Thread thread : orderThreads) {
+            thread.start();
+        }
+
+        for (int wave = 0; wave < tiers.length; wave++) {
+            // Wait until all orders in the current wave are shipped
+            waveBarrier.await();
+
+            finishWave(wave, tiers, ramp, statistics);
+
+            // Let the agents continue once main has finished this wave
+            waveBarrier.await();
+        }
+
+        ramp.shutdown();
+
+        joinWorkers(orderThreads);
+
+        // No agent can enqueue more work after this point
+        warehouseTasks.close();
+
+        joinWorkers(warehouseThreads);
+        joinWorkers(courierThreads);
     }
 
-    private static void joinWorkers(List<Thread> threads, WorkerFailure workerFailure) {
+    private static void finishWave(int wave, Order.Tier[] tiers, LoadingRamp ramp,
+                                   ShipmentStatistics statistics) throws InterruptedException {
+        ramp.closeProduction();
+
+        int trips = ramp.awaitWaveCompletion();
+        statistics.recordCompletedTrips(tiers[wave], trips);
+
+        if (wave + 1 < tiers.length) {
+            ramp.openWave(tiers[wave + 1]);
+        }
+    }
+
+    private static void joinWorkers(List<Thread> threads) throws InterruptedException {
         for (Thread thread : threads) {
-            while (true) {
-                try {
-                    thread.join();
-                    break;
-                } catch (InterruptedException exception) {
-                    workerFailure.report(exception);
-                }
-            }
+            thread.join();
         }
     }
 

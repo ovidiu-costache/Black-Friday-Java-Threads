@@ -2,8 +2,8 @@ import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.EOFException;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Semaphore;
 
 class OrderWorker implements Runnable {
@@ -19,12 +21,11 @@ class OrderWorker implements Runnable {
     private final long startOffset;
     private final long endOffset;
     private final long fileSize;
-    private final WorkerFailure.Barrier partitionBarrier;
-    private final WorkerFailure.Barrier waveBarrier;
+    private final CyclicBarrier partitionBarrier;
+    private final CyclicBarrier waveBarrier;
     private final WarehouseTaskQueue warehouseTasks;
     private final ShipmentWriter orderOutput;
     private final ShipmentStatistics statistics;
-    private final WorkerFailure workerFailure;
 
     final List<Long> lineStartsFound = new ArrayList<>();
     final List<Order> orders = new ArrayList<>();
@@ -33,9 +34,9 @@ class OrderWorker implements Runnable {
     int orderCount;
 
     OrderWorker(Path ordersFile, Path productsFile, long startOffset, long endOffset, long fileSize,
-                WorkerFailure.Barrier partitionBarrier, WorkerFailure.Barrier waveBarrier,
+                CyclicBarrier partitionBarrier, CyclicBarrier waveBarrier,
                 WarehouseTaskQueue warehouseTasks, ShipmentWriter orderOutput,
-                ShipmentStatistics statistics, WorkerFailure workerFailure) {
+                ShipmentStatistics statistics) {
         this.ordersFile = ordersFile;
         this.productsFile = productsFile;
         this.startOffset = startOffset;
@@ -46,7 +47,6 @@ class OrderWorker implements Runnable {
         this.warehouseTasks = warehouseTasks;
         this.orderOutput = orderOutput;
         this.statistics = statistics;
-        this.workerFailure = workerFailure;
     }
 
     @Override
@@ -63,11 +63,13 @@ class OrderWorker implements Runnable {
 
             for (Order.Tier tier : Order.Tier.values()) {
                 shipOrders(tier);
+
+                // Wait for main to close the wave and open the next one
                 waveBarrier.await();
                 waveBarrier.await();
             }
-        } catch (InterruptedException | IOException | RuntimeException | Error failure) {
-            workerFailure.report(failure);
+        } catch (IOException | InterruptedException | BrokenBarrierException exception) {
+            exception.printStackTrace();
         }
     }
 
@@ -80,12 +82,14 @@ class OrderWorker implements Runnable {
             Semaphore completion = new Semaphore(0);
 
             for (String productId : productsByOrder.get(order.id())) {
-                workerFailure.checkRunning();
                 ProductTask task = new ProductTask(order, productId, completion);
                 warehouseTasks.add(task);
             }
 
-            workerFailure.awaitProducts(completion, order.productCount());
+            // Each warehouse worker releases one permit per shipped product
+            for (int i = 0; i < order.productCount(); i++) {
+                completion.acquire();
+            }
 
             orderOutput.writeShipped(order.id() + "," + order.productCount());
             statistics.recordOrder(tier);
@@ -101,8 +105,6 @@ class OrderWorker implements Runnable {
             input.skipNBytes(startOffset);
 
             for (long position = startOffset; position < endOffset; position++) {
-                workerFailure.checkRunning();
-
                 int currentByte = input.read();
 
                 if (currentByte == -1) {
@@ -126,8 +128,6 @@ class OrderWorker implements Runnable {
                     new InputStreamReader(input, StandardCharsets.UTF_8))) {
 
                 for (int i = 0; i < orderCount; i++) {
-                    workerFailure.checkRunning();
-
                     String line = reader.readLine();
 
                     if (line == null) {
@@ -156,8 +156,6 @@ class OrderWorker implements Runnable {
             String line;
 
             while ((line = reader.readLine()) != null) {
-                workerFailure.checkRunning();
-
                 int separator = line.indexOf(',');
 
                 if (separator < 0) {

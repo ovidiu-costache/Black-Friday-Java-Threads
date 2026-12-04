@@ -27,10 +27,4 @@ final class WarehouseTaskQueue {
         closed = true;
         notifyAll();
     }
-
-    synchronized void abort() {
-        tasks.clear();
-        closed = true;
-        notifyAll();
-    }
 }

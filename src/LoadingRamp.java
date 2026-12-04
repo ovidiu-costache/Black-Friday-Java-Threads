@@ -16,11 +16,9 @@ final class LoadingRamp {
     private Order.Tier currentTier;
     private boolean productionOpen;
     private boolean stopped;
-    private Throwable failure;
     private int completedTrips;
 
     synchronized void openWave(Order.Tier tier) {
-        checkRunning();
         checkWaveComplete();
 
         currentTier = Objects.requireNonNull(tier);
@@ -32,8 +30,6 @@ final class LoadingRamp {
         Order.Tier tier = product.order().tier();
 
         while (true) {
-            checkRunning();
-
             if (!productionOpen || tier != currentTier) {
                 throw new IllegalStateException("Product does not belong to an open wave");
             }
@@ -50,8 +46,6 @@ final class LoadingRamp {
     }
 
     synchronized void closeProduction() {
-        checkRunning();
-
         if (!productionOpen) {
             throw new IllegalStateException("No wave is open for production");
         }
@@ -106,30 +100,18 @@ final class LoadingRamp {
             throw new IllegalStateException("Close production before waiting for the wave");
         }
 
-        while (!stopped && !isWaveComplete()) {
+        while (!isWaveComplete()) {
             wait();
         }
-
-        checkRunning();
 
         return completedTrips;
     }
 
     synchronized void shutdown() {
-        checkRunning();
         checkWaveComplete();
 
         stopped = true;
         notifyAll();
-    }
-
-    synchronized void abort(Throwable cause) {
-        if (!stopped) {
-            failure = cause;
-            stopped = true;
-            products.clear();
-            notifyAll();
-        }
     }
 
     private boolean isWaveComplete() {
@@ -139,12 +121,6 @@ final class LoadingRamp {
     private void checkWaveComplete() {
         if (!isWaveComplete()) {
             throw new IllegalStateException("The current wave is not complete");
-        }
-    }
-
-    private void checkRunning() {
-        if (stopped) {
-            throw new IllegalStateException("Loading ramp is stopped", failure);
         }
     }
 }
